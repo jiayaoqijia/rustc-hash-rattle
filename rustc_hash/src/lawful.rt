@@ -1,0 +1,97 @@
+// Copyright 2026 The rustc-hash-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The same hash for integers, in a form that the contracts of maps can use. The Rust crate doesn't have it.
+
+use crate::bytes::{byte, long_word, short_word};
+use crate::hasher::FxHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::marker::Model;
+
+ghost { from Rattle.rustc_hash.specs.Lawful use finished, hashing };
+
+/// `FxHasher`, but a slice of 1, 2, 4, 8 or 16 bytes is taken as the number that it spells. So a number is the same as
+/// its bytes, as the contracts of `std::hash::Hasher` ask. All integers have the hash that `FxHasher` gives them.
+#[derive(Drop)]
+pub struct FxLawfulHasher {
+    inner: FxHasher,
+}
+
+impl Model for FxLawfulHasher {
+    ghost Value = { ℕ };
+    ghost FxLawfulHasher = { λ inner. inner };
+}
+
+impl Default for FxLawfulHasher {
+    ghost is_default = { λ it. it ≡ 0 };
+
+    #[inline]
+    fn default() -> FxLawfulHasher {
+        FxLawfulHasher { inner: FxHasher::default() }
+    }
+}
+
+impl Hasher for FxLawfulHasher {
+    ghost state = { hashing };
+    ghost digest = { finished };
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.inner.finish()
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        match bytes.len() {
+            1 => self.inner.add_to_hash(byte(bytes, 0)),
+            2 => self.inner.add_to_hash(byte(bytes, 1) << 8 | byte(bytes, 0)),
+            4 => self.inner.add_to_hash(short_word(bytes, 0)),
+            8 => self.inner.add_to_hash(long_word(bytes, 0)),
+            16 => {
+                self.inner.add_to_hash(long_word(bytes, 0));
+                self.inner.add_to_hash(long_word(bytes, 8));
+            }
+            _ => self.inner.write(bytes),
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, number: u8) {
+        self.inner.write_u8(number);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, number: u16) {
+        self.inner.write_u16(number);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, number: u32) {
+        self.inner.write_u32(number);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, number: u64) {
+        self.inner.write_u64(number);
+    }
+
+    #[inline]
+    fn write_u128(&mut self, number: u128) {
+        self.inner.write_u128(number);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, number: usize) {
+        self.inner.write_usize(number);
+    }
+}
+
+/// Makes a `FxLawfulHasher` for each key.
+pub type FxLawfulBuildHasher = BuildHasherDefault<FxLawfulHasher>;
+
+/// The standard library's map, with this hash. A contract can say what a lookup gives.
+pub type FxLawfulMap<K: Hash, V> = HashMap<K, V, FxLawfulBuildHasher>;
+
+/// The standard library's set, with this hash.
+pub type FxLawfulSet<T: Hash> = HashSet<T, FxLawfulBuildHasher>;

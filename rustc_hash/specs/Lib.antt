@@ -1,0 +1,85 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The hash Fx, as the Rust crate rustc-hash 2.1.5 defines it for processors with 64 bits.
+--
+-- No standard and no paper defines this hash, so this is the crate's own definition, taken from its source and the
+-- comments there (`src/lib.rs`). It says nothing on how good the hash is.
+
+pub mod Lawful
+pub mod Lemmas
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+pub from RattleIntegers.Integer use modulo
+from native.Bool use leb
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use List
+
+-- ---- Numbers
+
+-- `K` in the crate
+abbrev pub multiplier : ℕ
+multiplier = 0xf1357aea2e62a9c5
+
+-- The hash after one word: first add, then multiply.
+abbrev pub add : (word hash : ℕ) → ℕ
+add word hash = (hash + word) * multiplier % 2 ^ 64
+
+-- A number of 128 bits is two words, the low one first.
+abbrev pub add_wide : (number hash : ℕ) → ℕ
+add_wide number hash = add (number / 2 ^ 64) (add (number % 2 ^ 64) hash)
+
+-- What `finish` gives: the 64 bits, rotated to the left by 26
+abbrev pub finish : (hash : ℕ) → ℕ
+finish hash = hash * 2 ^ 26 % 2 ^ 64 + hash / 2 ^ 38
+
+-- ---- Slices, which become one word
+
+-- "Nothing special, digits of pi": `SEED1`, `SEED2` and `PREVENT_TRIVIAL_ZERO_COLLAPSE`
+abbrev pub seed1 : ℕ
+seed1 = 0x243f6a8885a308d3
+
+abbrev pub seed2 : ℕ
+seed2 = 0x13198a2e03707344
+
+abbrev pub guard : ℕ
+guard = 0xa4093822299f31d0
+
+-- `multiply_mix`: the two halves of a product of 128 bits, joined by xor
+unfoldable pub mix : (x y : ℕ) → ℕ
+mix x y = bit_xor (x * y % 2 ^ 64) (x * y / 2 ^ 64)
+
+-- The number that `count` bytes make, from the byte `at` on, the lowest first
+abbrev pub word : (count at : ℕ) (bytes : List ℕ) → ℕ
+word count at bytes = of_little_endian (take count (drop at bytes))
+
+-- The two streams after so many blocks of 16 bytes. Each block goes into the one that has waited longer.
+unfoldable pub streams : (blocks : ℕ) (bytes : List ℕ) → ℕ × ℕ
+streams zero _ = (seed1, seed2)
+streams (suc n) bytes =
+    let before = streams n bytes in
+    (before.1, mix (bit_xor before.0 (word 8 (16 * n) bytes)) (bit_xor guard (word 8 (16 * n + 8) bytes)))
+
+-- The two words at the end. They may overlap each other, and the last block. From 8 bytes on, these are the last 16
+-- bytes, or the first 8 and the last 8 if there are no 16. Below 4 bytes, it's the first, and the middle with the last.
+abbrev pub ends : (bytes : List ℕ) → ℕ × ℕ
+ends bytes =
+    let len = length bytes in
+    cond (leb 8 len) (word 8 (len - 16) bytes, word 8 (len - 8) bytes) (
+      cond (leb 4 len) (word 4 0 bytes, word 4 (len - 4) bytes) (
+        cond (leb 1 len) (word 1 0 bytes, word 1 (len - 1) bytes * 2 ^ 8 + word 1 (len / 2) bytes)
+          (0, 0)))
+
+-- At least one byte is left over when the blocks are done.
+unfoldable pub hash_bytes : (bytes : List ℕ) → ℕ
+hash_bytes bytes =
+    let len = length bytes in
+    let stream = streams ((len - 1) / 16) bytes in
+    let last = ends bytes in
+    bit_xor (mix (bit_xor stream.0 last.0) (bit_xor stream.1 last.1)) len
+
+-- The hash after a slice
+abbrev pub write : (bytes : List ℕ) (hash : ℕ) → ℕ
+write bytes = add (hash_bytes bytes)

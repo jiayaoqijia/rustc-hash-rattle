@@ -1,0 +1,228 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Pieces
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Hash use bytes_of
+from Rattle.rustc_hash.crate.needs use
+    bytes-byte-returns-goal, bytes-hash_bytes-blocks-init-goal, bytes-hash_bytes-blocks-preserved-goal,
+    bytes-hash_bytes-returns-goal, bytes-multiply_mix-returns-goal, bytes-short_ends-returns-goal,
+    hasher-impl-FxHasher-write_u128-returns-goal, lawful-impl-Hasher-for-FxLawfulHasher-write-returns-goal,
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u128-returns-goal,
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u16-returns-goal,
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u32-returns-goal,
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u64-returns-goal,
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u8-returns-goal,
+    lawful-impl-Hasher-for-FxLawfulHasher-write_usize-returns-goal
+from Rattle.rustc_hash.crate.proofs.Pieces use
+    add_wide_by, byte_above, closed, ends_few, ends_long, ends_middle, ends_none, ends_rest, halves, no_blocks,
+    one_byte, step-1, step-16, step-2, step-4, step-8, step-other, two_more, with_last, without_last
+from Rattle.rustc_hash.specs use seed1, seed2, streams
+from Rattle.rustc_hash.specs.Lawful use hashing, step
+from Rattle.rustc_hash.specs.Lemmas use step-u128, step-u16, step-u32, step-u64, step-u8
+from native.List use length
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Bytes
+
+pub bytes-multiply_mix-returns {𝓁} : bytes-multiply_mix-returns-goal {𝓁}
+bytes-multiply_mix-returns known =
+    halves known.args.x known.args.y known.carrying_mul-low.result.0 known.carrying_mul-low.result.1
+      known.carrying_mul-low.range-field-0 known.carrying_mul-low.ensures.value
+
+pub bytes-byte-returns {𝓁} : bytes-byte-returns-goal {𝓁}
+bytes-byte-returns known =
+    (one_byte known.args.bytes.now known.args.at known.element-bytes.value known.element-bytes.is,
+      known.ranges-bytes.value)
+
+pub bytes-short_ends-returns {𝓁} : bytes-short_ends-returns-goal {𝓁}
+bytes-short_ends-returns known =
+    let bytes = known.args.bytes.now in
+    let len = known.len-len.result in
+    let is_len = known.len-len.ensures.value in
+    elim known.if-len-ge8.branch [
+    | inl long ↦
+      long.value-is
+      ∙ ends_long bytes len long.long_word.result long.long_word-then-len-ge8.result is_len long.if-len-ge8.is
+          (omega known.requires) long.long_word.ensures.value long.long_word-then-len-ge8.ensures.value
+    | inr short ↦
+      short.value-is
+      ∙ elim short.if-len-ge4.branch [
+        | inl middle ↦
+          middle.value-is
+          ∙ ends_middle bytes len middle.short_word.result middle.short_word-then-len-ge4.result is_len
+              short.if-len-ge8.is middle.if-len-ge4.is middle.short_word.ensures.value
+              middle.short_word-then-len-ge4.ensures.value
+        | inr few ↦
+          few.value-is
+          ∙ elim few.if-len-gt0.branch [
+            | inl some' ↦
+              some'.value-is
+              ∙ ends_few bytes len some'.byte.result _ is_len few.if-len-ge4.is some'.if-len-gt0.is
+                  some'.byte.ensures.value.0
+                  (byte_above some'.byte-then-len-gt0.result some'.byte-then-len-gt0-2.result
+                      some'.byte-then-len-gt0.ensures.value.1 some'.byte-then-len-gt0-2.ensures.value.1
+                    ∙ λ i. some'.byte-then-len-gt0.ensures.value.0 i * 2 ^ 8
+                        + some'.byte-then-len-gt0-2.ensures.value.0 i)
+            | inr none' ↦ none'.value-is ∙ ends_none bytes len is_len none'.if-len-gt0.is
+            ]
+        ]
+    ]
+
+-- ---- `FxHasher`
+
+pub hasher-impl-FxHasher-write_u128-returns {𝓁} : hasher-impl-FxHasher-write_u128-returns-goal {𝓁}
+hasher-impl-FxHasher-write_u128-returns known =
+    add_wide_by known.args.number known.args.self.old known.borrow-add_to_hash.new known.args.self.new
+      known.add_to_hash.ensures.value known.add_to_hash-2.ensures.value
+
+-- ---- A slice as a word
+
+pub bytes-hash_bytes-blocks-init {𝓁} : bytes-hash_bytes-blocks-init-goal {𝓁}
+unfolding streams
+bytes-hash_bytes-blocks-init known =
+    (refl, omega (known.if-len-le16.is, known.len-len.ensures.value), known.len-len.ensures.value, refl)
+
+pub bytes-hash_bytes-blocks-preserved {𝓁} : bytes-hash_bytes-blocks-preserved-goal {𝓁}
+bytes-hash_bytes-blocks-preserved known =
+    let before = known.blocks.invariant in
+    let next = known.at.is in
+    (omega (before.0, next),
+      omega (next, before.2, known.blocks-test.is),
+      before.2,
+      ap (λ at. streams (at / 16) known.args.bytes.now) next
+        ∙ two_more known.args.bytes.now known.blocks.at known.blocks.s0 known.blocks.s1 known.block-s0.result
+            known.block-s1.result before.0 before.3 known.block-s0.ensures.value known.block-s1.ensures.value)
+
+pub bytes-hash_bytes-returns {𝓁} : bytes-hash_bytes-returns-goal {𝓁}
+bytes-hash_bytes-returns known =
+    let bytes = known.args.bytes.now in
+    let len = known.len-len.result in
+    let is_len = known.len-len.ensures.value in
+    elim known.if-len-le16.branch [
+    | inl short ↦
+      closed bytes seed1 seed2 short.short_ends-first.result.0 short.short_ends-first.result.1 known.if-len-le16.s0
+        known.if-len-le16.s1 len _ (no_blocks bytes len is_len short.if-len-le16.is)
+        (sym short.short_ends-first.ensures.value) (short.s0-is ∙ short.s0.is) (short.s1-is ∙ short.s1.is) is_len
+        (ap (λ it. bit_xor it len) known.multiply_mix.ensures.value)
+    | inr long ↦
+      let before = long.blocks.invariant in
+      let two = long.if-len-gt16 in
+      let both : streams ((length bytes - 1) / 16) bytes ≡ (two.s0, two.s1) =
+        elim two.branch [
+        | inl one ↦
+          with_last bytes long.blocks.at len long.blocks.s0 long.blocks.s1 one.block-mixed.result before.0 is_len
+            one.if-len-gt16.is long.blocks-test.is before.3 one.block-mixed.ensures.value
+          ∙ sym λ i. (one.s0-is i, one.s1-is i)
+        | inr none' ↦
+          without_last bytes long.blocks.at len (long.blocks.s0, long.blocks.s1) before.0 before.1 is_len
+            none'.if-len-gt16.is before.3
+          ∙ sym λ i. (none'.s0-is i, none'.s1-is i)
+        ] in
+      closed bytes two.s0 two.s1 long.long_word.result long.long_word-else-len-le16.result known.if-len-le16.s0
+        known.if-len-le16.s1 len _ both
+        (ends_rest bytes len long.long_word.result long.long_word-else-len-le16.result is_len long.if-len-le16.is
+          long.long_word.ensures.value long.long_word-else-len-le16.ensures.value)
+        (long.s0-is ∙ long.s0.is) (long.s1-is ∙ long.s1.is) is_len
+        (ap (λ it. bit_xor it len) known.multiply_mix.ensures.value)
+    ]
+
+-- ---- `FxLawfulHasher`
+
+-- What the hasher has before and after, if one number goes in
+abbrev one_number : (bytes : List ℕ) (old new' inner added : ℕ)
+    → new' ≡ added
+    → old ≡ inner
+    → added ≡ step bytes inner
+    → hashing new' ≡ record { word = step bytes old; step = step }
+one_number bytes old new' inner added is_new is_old is =
+    ap hashing (is_new ∙ is ∙ ap (step bytes) (sym is_old))
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write-returns known =
+    let bytes = known.args.bytes.now in
+    let inner = known.fields_of-self.inner in
+    let size = known.len.ensures.value in
+    let is : known.match-len.self-inner ≡ step bytes inner =
+      elim known.match-len.branch [
+      | inl it ↦
+        it.self-inner-is ∙ it.add_to_hash.ensures.value
+        ∙ step-1 bytes inner it.byte.result (sym size ∙ it.in_1.is) it.byte.ensures.value.0
+      | inr (inl it) ↦
+        it.self-inner-is ∙ it.add_to_hash-in_2.ensures.value
+        ∙ step-2 bytes inner it.byte-in_2.result it.byte-in_2-2.result (sym size ∙ it.in_2.is)
+            it.byte-in_2.ensures.value it.byte-in_2-2.ensures.value
+      | inr (inr (inl it)) ↦
+        it.self-inner-is ∙ it.add_to_hash-in_4.ensures.value
+        ∙ step-4 bytes inner it.short_word.result (sym size ∙ it.in_4.is) it.short_word.ensures.value
+      | inr (inr (inr (inl it))) ↦
+        it.self-inner-is ∙ it.add_to_hash-in_8.ensures.value
+        ∙ step-8 bytes inner it.long_word.result (sym size ∙ it.in_8.is) it.long_word.ensures.value
+      | inr (inr (inr (inr (inl it)))) ↦
+        it.self-inner-is ∙ it.add_to_hash-in_16-2.ensures.value
+        ∙ step-16 bytes inner it.long_word-in_16.result it.long_word-in_16-2.result _ (sym size ∙ it.in_16.is)
+            it.long_word-in_16.range it.long_word-in_16.ensures.value it.long_word-in_16-2.ensures.value
+            it.add_to_hash-in_16.ensures.value
+      | inr (inr (inr (inr (inr it)))) ↦
+        let other = it.in_default.is in
+        it.self-inner-is ∙ it.write.ensures.value
+        ∙ step-other bytes inner
+            (λ e. other.0 (size ∙ e), λ e. other.1.0 (size ∙ e), λ e. other.1.1.0 (size ∙ e),
+              λ e. other.1.1.1.0 (size ∙ e), λ e. other.1.1.1.1.0 (size ∙ e))
+      ] in
+    one_number bytes known.args.self.old known.args.self.new inner known.match-len.self-inner known.end-self
+      known.fields_of-self.is is
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write_u8-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u8-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write_u8-returns known =
+    one_number (bytes_of known.args.number 0 1) known.args.self.old known.args.self.new known.fields_of-self.inner
+      known.borrow-write_u8.new known.end-self known.fields_of-self.is
+      (known.write_u8.ensures.value ∙ sym (step-u8 known.args.number known.fields_of-self.inner known.ranges.number))
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write_u16-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u16-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write_u16-returns known =
+    one_number (bytes_of known.args.number 0 2) known.args.self.old known.args.self.new known.fields_of-self.inner
+      known.borrow-write_u16.new known.end-self known.fields_of-self.is
+      (known.write_u16.ensures.value ∙ sym (step-u16 known.args.number known.fields_of-self.inner known.ranges.number))
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write_u32-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u32-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write_u32-returns known =
+    one_number (bytes_of known.args.number 0 4) known.args.self.old known.args.self.new known.fields_of-self.inner
+      known.borrow-write_u32.new known.end-self known.fields_of-self.is
+      (known.write_u32.ensures.value ∙ sym (step-u32 known.args.number known.fields_of-self.inner known.ranges.number))
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write_u64-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u64-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write_u64-returns known =
+    one_number (bytes_of known.args.number 0 8) known.args.self.old known.args.self.new known.fields_of-self.inner
+      known.borrow-write_u64.new known.end-self known.fields_of-self.is
+      (known.write_u64.ensures.value ∙ sym (step-u64 known.args.number known.fields_of-self.inner known.ranges.number))
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write_u128-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write_u128-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write_u128-returns known =
+    one_number (bytes_of known.args.number 0 16) known.args.self.old known.args.self.new known.fields_of-self.inner
+      known.borrow-write_u128.new known.end-self known.fields_of-self.is
+      (known.write_u128.ensures.value ∙ sym (step-u128 known.args.number known.fields_of-self.inner known.ranges.number))
+
+pub lawful-impl-Hasher-for-FxLawfulHasher-write_usize-returns {𝓁} :
+    lawful-impl-Hasher-for-FxLawfulHasher-write_usize-returns-goal {𝓁}
+lawful-impl-Hasher-for-FxLawfulHasher-write_usize-returns known =
+    one_number (bytes_of known.args.number 0 8) known.args.self.old known.args.self.new known.fields_of-self.inner
+      known.borrow-write_usize.new known.end-self known.fields_of-self.is
+      (known.write_usize.ensures.value ∙ sym (step-u64 known.args.number known.fields_of-self.inner (omega (known.ranges.number, known.wide_words.address_space))))

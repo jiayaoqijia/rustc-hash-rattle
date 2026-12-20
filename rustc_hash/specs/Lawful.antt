@@ -1,0 +1,33 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `FxLawfulHasher` does, which isn't in the Rust crate.
+--
+-- The contracts of Rattle's maps say what a lookup gives only for a hasher that takes a number as it takes the number's
+-- bytes. Fx doesn't: four bytes and a `u32` go different ways. Here a slice of 1, 2, 4, 8 or 16 bytes is the number that
+-- it spells, and all else is as in Fx.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Traits.Hash use Digest, State
+from Rattle.rustc_hash.specs use add, add_wide, finish, write
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, ◌||◌
+from std.List use List
+from std.Option use some
+
+-- The hash after these bytes
+unfoldable pub step : (bytes : List ℕ) (hash : ℕ) → ℕ
+step bytes hash =
+    let len = length bytes in
+    cond (eqb len 1 || eqb len 2 || eqb len 4 || eqb len 8) (add (of_little_endian bytes) hash) (
+      cond (eqb len 16) (add_wide (of_little_endian bytes) hash)
+        (write bytes hash))
+
+-- The same for the standard library, whose hashers have a number and what a write makes of it
+abbrev pub hashing : (hash : ℕ) → State
+hashing hash = record { word = hash; step = step }
+
+abbrev pub finished : Digest
+finished it = some (finish it.word)

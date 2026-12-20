@@ -1,0 +1,19 @@
+// Copyright 2026 The rustc-hash-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Fx, the hash function of the Rust compiler, with the interface of the Rust crate `rustc-hash`.
+//!
+//! It's quick for integers and short keys. It is no protection against someone who picks keys that collide, whatever
+//! the seed, so don't use it for keys that come from strangers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+mod hasher;
+mod lawful;
+mod state;
+
+pub use hasher::FxHasher;
+pub use lawful::{FxLawfulBuildHasher, FxLawfulHasher, FxLawfulMap, FxLawfulSet};
+pub use state::{FxBuildHasher, FxHashMap, FxHashMapSeed, FxHashSet, FxHashSetSeed, FxSeededState};

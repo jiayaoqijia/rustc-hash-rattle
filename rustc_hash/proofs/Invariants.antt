@@ -1,0 +1,22 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the loop over two blocks at a time keeps: the two variables are the two streams.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.rustc_hash.crate.given use bytes-hash_bytes-given
+from Rattle.rustc_hash.specs use streams
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub bytes-hash_bytes {𝓁} : bytes-hash_bytes-given {𝓁, _}
+bytes-hash_bytes = record {
+  blocks = λ now.
+    (now.at % 32 ≡ 0)
+    × (now.at < length now.bytes.now)
+    × (now.len ≡ length now.bytes.now)
+    × (streams (now.at / 16) now.bytes.now ≡ (now.s0, now.s1));
+  blocks-measure = λ now. length now.bytes - now.at;
+}

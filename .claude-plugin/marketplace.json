@@ -1,0 +1,15 @@
+{
+  "name": "rustc-hash-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use rustc-hash-rattle, Fx, the hash function of the Rust compiler (the crate rustc-hash 2.1.5) with proofs, for Rattle.",
+  "plugins": [
+    {
+      "name": "rustc-hash-rattle",
+      "source": "./",
+      "description": "Use rustc-hash-rattle, Fx, the hash function of the Rust compiler (the crate rustc-hash 2.1.5) with proofs, for Rattle."
+    }
+  ]
+}

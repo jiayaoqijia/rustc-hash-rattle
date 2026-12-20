@@ -1,0 +1,106 @@
+// Copyright 2026 The rustc-hash-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A slice of any length as one word.
+
+use core::slice::copy_chunk_at;
+
+const SEED1: u64 = 0x243f_6a88_85a3_08d3;
+const SEED2: u64 = 0x1319_8a2e_0370_7344;
+const PREVENT_TRIVIAL_ZERO_COLLAPSE: u64 = 0xa409_3822_299f_31d0;
+
+/// The halves of the whole product, joined by xor.
+#[inline(always)]
+fn multiply_mix(x: u64, y: u64) -> u64
+    ensures { result ≡ specs.mix x y }
+{
+    let (low, high) = x.carrying_mul(y, 0);
+    low ^ high
+}
+
+/// The 8 bytes from `at` on, the lowest first.
+#[inline(always)]
+pub(crate) fn long_word(bytes: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length bytes.now }
+    ensures { result ≡ specs.word 8 at bytes.now }
+{
+    u64::from_le_bytes(copy_chunk_at::<u8, 8>(bytes, at))
+}
+
+/// The 4 bytes from `at` on, the lowest first.
+#[inline(always)]
+pub(crate) fn short_word(bytes: &[u8], at: usize) -> u64
+    requires { at + 4 ≤ length bytes.now }
+    ensures { result ≡ specs.word 4 at bytes.now }
+{
+    u32::from_le_bytes(copy_chunk_at::<u8, 4>(bytes, at)) as u64
+}
+
+/// The byte at `at`.
+#[inline(always)]
+pub(crate) fn byte(bytes: &[u8], at: usize) -> u64
+    requires { at + 1 ≤ length bytes.now }
+    ensures { (result ≡ specs.word 1 at bytes.now) × (result < 256) }
+{
+    bytes[at] as u64
+}
+
+/// One block of 16 bytes into a stream.
+#[inline(always)]
+fn block(stream: u64, bytes: &[u8], at: usize) -> u64
+    requires { at + 16 ≤ length bytes.now }
+    ensures {
+        result ≡ specs.mix (bit_xor stream (specs.word 8 at bytes.now))
+            (bit_xor specs.guard (specs.word 8 (at + 8) bytes.now))
+    }
+{
+    multiply_mix(stream ^ long_word(bytes, at), PREVENT_TRIVIAL_ZERO_COLLAPSE ^ long_word(bytes, at + 8))
+}
+
+/// The two words at the end, if there are no more than 16 bytes.
+#[inline(always)]
+fn short_ends(bytes: &[u8]) -> (u64, u64)
+    requires { length bytes.now ≤ 16 }
+    ensures { result ≡ specs.ends bytes.now }
+{
+    let len = bytes.len();
+    if len >= 8 {
+        (long_word(bytes, 0), long_word(bytes, len - 8))
+    } else if len >= 4 {
+        (short_word(bytes, 0), short_word(bytes, len - 4))
+    } else if len > 0 {
+        (byte(bytes, 0), byte(bytes, len - 1) << 8 | byte(bytes, len / 2))
+    } else {
+        (0, 0)
+    }
+}
+
+#[inline]
+pub(crate) fn hash_bytes(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.hash_bytes bytes.now }
+{
+    let len = bytes.len();
+    let mut s0 = SEED1;
+    let mut s1 = SEED2;
+    if len <= 16 {
+        let (first, second) = short_ends(bytes);
+        s0 ^= first;
+        s1 ^= second;
+    } else {
+        // Two blocks at a time, one for each stream
+        let mut at = 0;
+        'blocks: while len - at > 32 {
+            s0 = block(s0, bytes, at);
+            s1 = block(s1, bytes, at + 16);
+            at += 32;
+        }
+        if len - at > 16 {
+            let mixed = block(s0, bytes, at);
+            s0 = s1;
+            s1 = mixed;
+        }
+        s0 ^= long_word(bytes, len - 16);
+        s1 ^= long_word(bytes, len - 8);
+    }
+    multiply_mix(s0, s1) ^ len as u64
+}

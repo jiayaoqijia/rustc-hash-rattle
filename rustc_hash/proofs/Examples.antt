@@ -1,0 +1,72 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That the definition gives the numbers which the Rust crate's own tests list (`src/lib.rs`, `mod tests`). The checker
+-- computes them.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌
+from Rattle.rustc_hash.specs use add, add_wide, finish, hash_bytes, mix, modulo, streams, write
+from RattleIntegers.Integer use negsuc
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ---- Integers, with a seed of 0
+
+one : finish (add 1 0) ≡ 12157901119326311915
+one = refl
+
+hundred : finish (add 100 0) ≡ 16751747135202103309
+hundred = refl
+
+largest-u32 : finish (add (2 ^ 32 - 1) 0) ≡ 7729994835221066939
+largest-u32 = refl
+
+largest-u64 : finish (add (2 ^ 64 - 1) 0) ≡ 6288842954450348564
+largest-u64 = refl
+
+largest-u128 : finish (add_wide (2 ^ 128 - 1) 0) ≡ 11702830760530184999
+largest-u128 = refl
+
+-- -128, -32768 and -2147483648
+lowest-i8 : finish (add (modulo (negsuc 127) (2 ^ 8)) 0) ≡ 6684841074112525780
+lowest-i8 = refl
+
+lowest-i16 : finish (add (modulo (negsuc 32767) (2 ^ 16)) 0) ≡ 14218860181193086044
+lowest-i16 = refl
+
+lowest-i32 : finish (add (modulo (negsuc 2147483647) (2 ^ 32)) 0) ≡ 9943947977240134995
+lowest-i32 = refl
+
+-- ---- Slices
+
+none' : hash_bytes [] ≡ 13552182361643986041
+unfolding hash_bytes mix streams
+none' = refl
+
+zero-byte : hash_bytes [ 0 ] ≡ 13552182361643986040
+unfolding hash_bytes mix streams
+zero-byte = refl
+
+two : hash_bytes [ 2 ] ≡ 6965475327902951178
+unfolding hash_bytes mix streams
+two = refl
+
+six-zeros : hash_bytes [ 0, 0, 0, 0, 0, 0 ] ≡ 13552182361643986047
+unfolding hash_bytes mix streams
+six-zeros = refl
+
+-- "uwu"
+uwu : hash_bytes [ 117, 119, 117 ] ≡ 17880280339105047313
+unfolding hash_bytes mix streams
+uwu = refl
+
+-- "These are some bytes for testing rustc_hash."
+some_bytes : List ℕ
+some_bytes = [
+  84, 104, 101, 115, 101, 32, 97, 114, 101, 32, 115, 111, 109, 101, 32, 98, 121, 116, 101, 115, 32, 102, 111, 114,
+  32, 116, 101, 115, 116, 105, 110, 103, 32, 114, 117, 115, 116, 99, 95, 104, 97, 115, 104, 46
+]
+
+long : hash_bytes some_bytes ≡ 3973471250924914435
+unfolding hash_bytes mix some_bytes streams
+long = refl

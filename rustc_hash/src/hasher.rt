@@ -1,0 +1,276 @@
+// Copyright 2026 The rustc-hash-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The hasher of the Rust crate.
+
+use crate::bytes::hash_bytes;
+use std::hash::Hasher;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+
+const K: u64 = 0xf135_7aea_2e62_a9c5;
+
+/// The hash so far. A contract sees that number.
+///
+/// The methods here say exactly what they do. `std::hash::Hasher` has the same methods, for code that takes any hasher,
+/// but its contracts promise nothing for this one. They can only speak of hashers that take a number as they take its
+/// bytes, and this one doesn't.
+#[derive(Drop)]
+pub struct FxHasher {
+    hash: u64,
+}
+
+impl Model for FxHasher {
+    ghost Value = { ℕ };
+    ghost FxHasher = { λ hash. hash };
+}
+
+impl Clone for FxHasher {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    #[inline]
+    fn clone(&self) -> FxHasher {
+        FxHasher { hash: self.hash }
+    }
+}
+
+impl Default for FxHasher {
+    ghost is_default = { λ it. it ≡ 0 };
+
+    #[inline]
+    fn default() -> FxHasher {
+        FxHasher { hash: 0 }
+    }
+}
+
+impl FxHasher {
+    /// A hasher with a seed of 0.
+    #[inline]
+    pub const fn default() -> FxHasher
+        ensures { result ≡ 0 }
+    {
+        FxHasher { hash: 0 }
+    }
+
+    /// A hasher with this seed. It makes other hashes, but the same keys collide.
+    #[inline]
+    pub const fn with_seed(seed: usize) -> FxHasher
+        ensures { result ≡ seed }
+    {
+        FxHasher { hash: seed as u64 }
+    }
+
+    #[inline(always)]
+    pub(crate) fn add_to_hash(&mut self, word: u64)
+        ensures { self.new ≡ specs.add word self.old }
+    {
+        self.hash = self.hash.wrapping_add(word).wrapping_mul(K);
+    }
+
+    /// A slice of any length, as one word. Two slices one after the other aren't the same as both in one.
+    #[inline]
+    pub fn write(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.write bytes.now self.old }
+    {
+        self.add_to_hash(hash_bytes(bytes));
+    }
+
+    #[inline]
+    pub fn write_u8(&mut self, number: u8)
+        ensures { self.new ≡ specs.add number self.old }
+    {
+        self.add_to_hash(number as u64);
+    }
+
+    #[inline]
+    pub fn write_u16(&mut self, number: u16)
+        ensures { self.new ≡ specs.add number self.old }
+    {
+        self.add_to_hash(number as u64);
+    }
+
+    #[inline]
+    pub fn write_u32(&mut self, number: u32)
+        ensures { self.new ≡ specs.add number self.old }
+    {
+        self.add_to_hash(number as u64);
+    }
+
+    #[inline]
+    pub fn write_u64(&mut self, number: u64)
+        ensures { self.new ≡ specs.add number self.old }
+    {
+        self.add_to_hash(number);
+    }
+
+    /// The low half, and then the high one.
+    #[inline]
+    pub fn write_u128(&mut self, number: u128)
+        ensures { self.new ≡ specs.add_wide number self.old }
+    {
+        self.add_to_hash((number & 0xffff_ffff_ffff_ffff) as u64);
+        self.add_to_hash((number >> 64) as u64);
+    }
+
+    #[inline]
+    pub fn write_usize(&mut self, number: usize)
+        ensures { self.new ≡ specs.add number self.old }
+    {
+        self.add_to_hash(number as u64);
+    }
+
+    /// A negative number counts as the unsigned one with the same bits, here and below.
+    #[inline]
+    pub fn write_i8(&mut self, number: i8)
+        ensures { self.new ≡ specs.add (specs.modulo number (2 ^ 8)) self.old }
+    {
+        self.write_u8(number.cast_unsigned());
+    }
+
+    #[inline]
+    pub fn write_i16(&mut self, number: i16)
+        ensures { self.new ≡ specs.add (specs.modulo number (2 ^ 16)) self.old }
+    {
+        self.write_u16(number.cast_unsigned());
+    }
+
+    #[inline]
+    pub fn write_i32(&mut self, number: i32)
+        ensures { self.new ≡ specs.add (specs.modulo number (2 ^ 32)) self.old }
+    {
+        self.write_u32(number.cast_unsigned());
+    }
+
+    #[inline]
+    pub fn write_i64(&mut self, number: i64)
+        ensures { self.new ≡ specs.add (specs.modulo number (2 ^ 64)) self.old }
+    {
+        self.write_u64(number.cast_unsigned());
+    }
+
+    #[inline]
+    pub fn write_i128(&mut self, number: i128)
+        ensures { self.new ≡ specs.add_wide (specs.modulo number (2 ^ 128)) self.old }
+    {
+        self.write_u128(number.cast_unsigned());
+    }
+
+    #[inline]
+    pub fn write_isize(&mut self, number: isize)
+        ensures { self.new ≡ specs.add (specs.modulo number (2 ^ 64)) self.old }
+    {
+        self.write_usize(number.cast_unsigned());
+    }
+
+    /// The hash of all that was written. The hasher can go on.
+    #[inline]
+    pub fn finish(&self) -> u64
+        ensures { result ≡ specs.finish self.now }
+    {
+        self.hash.rotate_left(26)
+    }
+}
+
+/// The same methods, for code that takes any hasher. `prove!` states what each one does, so a wrong one doesn't build.
+/// Callers don't see that.
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let hash = FxHasher::finish(self);
+        prove! { hash ≡ specs.finish self.now };
+        hash
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        FxHasher::write(self, bytes);
+        let hash = self.hash;
+        prove! { hash ≡ specs.write bytes.now args.self.old };
+    }
+
+    #[inline]
+    fn write_u8(&mut self, number: u8) {
+        FxHasher::write_u8(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add number args.self.old };
+    }
+
+    #[inline]
+    fn write_u16(&mut self, number: u16) {
+        FxHasher::write_u16(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add number args.self.old };
+    }
+
+    #[inline]
+    fn write_u32(&mut self, number: u32) {
+        FxHasher::write_u32(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add number args.self.old };
+    }
+
+    #[inline]
+    fn write_u64(&mut self, number: u64) {
+        FxHasher::write_u64(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add number args.self.old };
+    }
+
+    #[inline]
+    fn write_u128(&mut self, number: u128) {
+        FxHasher::write_u128(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add_wide number args.self.old };
+    }
+
+    #[inline]
+    fn write_usize(&mut self, number: usize) {
+        FxHasher::write_usize(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add number args.self.old };
+    }
+
+    #[inline]
+    fn write_i8(&mut self, number: i8) {
+        FxHasher::write_i8(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add (specs.modulo number (2 ^ 8)) args.self.old };
+    }
+
+    #[inline]
+    fn write_i16(&mut self, number: i16) {
+        FxHasher::write_i16(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add (specs.modulo number (2 ^ 16)) args.self.old };
+    }
+
+    #[inline]
+    fn write_i32(&mut self, number: i32) {
+        FxHasher::write_i32(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add (specs.modulo number (2 ^ 32)) args.self.old };
+    }
+
+    #[inline]
+    fn write_i64(&mut self, number: i64) {
+        FxHasher::write_i64(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add (specs.modulo number (2 ^ 64)) args.self.old };
+    }
+
+    #[inline]
+    fn write_i128(&mut self, number: i128) {
+        FxHasher::write_i128(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add_wide (specs.modulo number (2 ^ 128)) args.self.old };
+    }
+
+    #[inline]
+    fn write_isize(&mut self, number: isize) {
+        FxHasher::write_isize(self, number);
+        let hash = self.hash;
+        prove! { hash ≡ specs.add (specs.modulo number (2 ^ 64)) args.self.old };
+    }
+}

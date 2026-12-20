@@ -1,0 +1,174 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws of the hash, for proofs about programs that use it.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Traits.Hash use Admits, ByDefault, Hashes, IsFunction, State, bytes_of
+from Rattle.rustc_hash.specs use add, add_wide, finish, hash_bytes, mix, multiplier, seed1, streams, write
+from Rattle.rustc_hash.specs.Lawful use finished, hashing, step
+from native.Bits use two-pow-pos
+from native.List use length
+from native.Nat use add-mul-mod_self_left, div-div-eq-div-mul, mod-eq_of_lt, mod-add-div, mod-lt, pow-add, zero-mul
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One word
+
+pub add-small : (word hash : ℕ) → add word hash < 2 ^ 64
+add-small word hash = omega
+
+pub finish-small : (hash : ℕ) → hash < 2 ^ 64 → finish hash < 2 ^ 64
+finish-small hash small = omega
+
+-- The multiplier is odd, so it has an inverse modulo 2 ^ 64.
+abbrev inverse : ℕ
+inverse = 0x781494a55daaed0d
+
+undone : (x : ℕ) → x * multiplier % 2 ^ 64 * inverse % 2 ^ 64 ≡ x % 2 ^ 64
+undone x = omega
+
+same_sum : (x y : ℕ) → x * multiplier % 2 ^ 64 ≡ y * multiplier % 2 ^ 64 → x % 2 ^ 64 ≡ y % 2 ^ 64
+same_sum x y same = sym (undone x) ∙ ap (λ it. it * inverse % 2 ^ 64) same ∙ undone y
+
+pub add-word : (m n hash : ℕ) → m < 2 ^ 64 → n < 2 ^ 64 → add m hash ≡ add n hash → m ≡ n
+add-word m n hash small few same = omega (small, few, same_sum (hash + m) (hash + n) same)
+
+pub add-hash : (word g h : ℕ) → g < 2 ^ 64 → h < 2 ^ 64 → add word g ≡ add word h → g ≡ h
+add-hash word g h small few same = omega (small, few, same_sum (g + word) (h + word) same)
+
+pub finish-same : (g h : ℕ) → g < 2 ^ 64 → h < 2 ^ 64 → finish g ≡ finish h → g ≡ h
+finish-same g h small few same = omega
+
+-- Two different integers of up to 64 bits never have the same hash, whatever the seed.
+pub integers-differ : (seed m n : ℕ)
+    → m < 2 ^ 64
+    → n < 2 ^ 64
+    → finish (add m seed) ≡ finish (add n seed)
+    → m ≡ n
+integers-differ seed m n small few same =
+    add-word m n seed small few (finish-same (add m seed) (add n seed) (add-small m seed) (add-small n seed) same)
+
+-- ---- Many words
+
+-- The hash after these words. An integer is a word, and so is `hash_bytes` of a slice.
+unfoldable pub words : List ℕ → (hash : ℕ) → ℕ
+words [] hash = hash
+words (word ∷ rest) hash = words rest (add word hash)
+
+pub words-small : (ws : List ℕ) (hash : ℕ) → hash < 2 ^ 64 → words ws hash < 2 ^ 64
+unfolding words
+words-small [] hash small = small
+words-small (w ∷ ws) hash small = words-small ws (add w hash) (add-small w hash)
+
+-- Two seeds never give the same hash for the same words.
+pub seeds-differ : (ws : List ℕ) (g h : ℕ) → g < 2 ^ 64 → h < 2 ^ 64 → words ws g ≡ words ws h → g ≡ h
+unfolding words
+seeds-differ [] g h small few same = same
+seeds-differ (w ∷ ws) g h small few same =
+    add-hash w g h small few
+      (seeds-differ ws (add w g) (add w h) (add-small w g) (add-small w h) same)
+
+-- ---- What this hash does not give
+
+-- A seed of 0 doesn't see zeros at the start.
+pub zeros : add 0 0 ≡ 0
+zeros = refl
+
+-- Pairs of words that collide are easy to find, and they do so with every seed.
+pub pairs-collide : (a b seed : ℕ) → add ((b + multiplier) % 2 ^ 64) (add a seed) ≡ add b (add (a + 1) seed)
+pairs-collide a b seed = omega
+
+nothing : (y : ℕ) → mix 0 y ≡ 0
+unfolding mix
+nothing y = ap (λ it. bit_xor (it % 2 ^ 64) (it / 2 ^ 64)) (zero-mul y)
+
+-- So are slices. These 2 ^ 64 all become the same word, 16.
+pub slices-collide : (tail : List ℕ) → length tail ≡ 8 → hash_bytes (little_endian 8 seed1 ++ tail) ≡ 16
+unfolding hash_bytes streams
+slices-collide tail eight = rw eight (ap (λ it. bit_xor it 16) (nothing _))
+
+-- It matters how a slice is cut: the bytes 1 and 2 at once, and one after the other
+pub cuts-count : write [ 2 ] (write [ 1 ] 0) ≢ write [ 1, 2 ] 0
+unfolding hash_bytes mix streams
+cuts-count same = absurd omega
+
+-- An empty slice counts too: it always changes the hash.
+pub empty-counts : (hash : ℕ) → write [] hash ≢ hash
+unfolding hash_bytes mix streams
+empty-counts hash same = absurd omega
+
+-- A number isn't the same as its bytes: 1 as a `u32`, and as four bytes
+pub bytes-count : write [ 1, 0, 0, 0 ] 0 ≢ add 1 0
+unfolding hash_bytes mix streams
+bytes-count same = absurd omega
+
+-- ---- `FxLawfulHasher`
+
+next_place : (n : ℕ) → 2 ^ (8 * suc n) ≡ 2 ^ (8 * n) * 256
+next_place n =
+    let more : 8 * suc n ≡ 8 * n + 8 = omega in ap (λ k. 2 ^ k) more ∙ pow-add 2 (8 * n) 8
+
+-- The lowest byte of `m`, and more above it
+split : (m p : ℕ) → 0 < p → m % 256 + 256 * (m / 256 % p) ≡ m % (p * 256)
+split m p some' =
+    let low : ℕ = m % 256 + 256 * (m / 256 % p) in
+    let below : m / 256 % p < p = mod-lt (m / 256) some' in
+    let small : low < p * 256 = omega below in
+    let parts : m / 256 ≡ m / 256 % p + p * (m / 256 / p) = sym (mod-add-div (m / 256) p) in
+    let all : m ≡ low + p * 256 * (m / 256 / p) = grind only (parts) in
+    sym (ap (λ it. it % (p * 256)) all ∙ add-mul-mod_self_left low (p * 256) (m / 256 / p) ∙ mod-eq_of_lt small)
+
+-- The number that some of a number's bytes make
+bytes_of-spell : (number first count : ℕ)
+    → of_little_endian (bytes_of number first count) ≡ number / 2 ^ (8 * first) % 2 ^ (8 * count)
+bytes_of-spell number first zero = omega
+bytes_of-spell number first (suc count) =
+    let next : number / 2 ^ (8 * suc first) ≡ number / 2 ^ (8 * first) / 256 =
+      ap (λ p. number / p) (next_place first) ∙ sym (div-div-eq-div-mul number (2 ^ (8 * first)) 256) in
+    ap (λ it. number / 2 ^ (8 * first) % 256 + 256 * it)
+      (bytes_of-spell number (suc first) count ∙ ap (λ it. it % 2 ^ (8 * count)) next)
+    ∙ split (number / 2 ^ (8 * first)) (2 ^ (8 * count)) (two-pow-pos (8 * count))
+    ∙ ap (λ p. number / 2 ^ (8 * first) % p) (sym (next_place count))
+
+-- It takes an integer as `FxHasher` does.
+pub step-u8 : (number hash : ℕ) → number < 2 ^ 8 → step (bytes_of number 0 1) hash ≡ add number hash
+unfolding step
+step-u8 number hash small = ap (λ it. add it hash) (bytes_of-spell number 0 1 ∙ omega)
+
+pub step-u16 : (number hash : ℕ) → number < 2 ^ 16 → step (bytes_of number 0 2) hash ≡ add number hash
+unfolding step
+step-u16 number hash small = ap (λ it. add it hash) (bytes_of-spell number 0 2 ∙ omega)
+
+pub step-u32 : (number hash : ℕ) → number < 2 ^ 32 → step (bytes_of number 0 4) hash ≡ add number hash
+unfolding step
+step-u32 number hash small = ap (λ it. add it hash) (bytes_of-spell number 0 4 ∙ omega)
+
+pub step-u64 : (number hash : ℕ) → number < 2 ^ 64 → step (bytes_of number 0 8) hash ≡ add number hash
+unfolding step
+step-u64 number hash small = ap (λ it. add it hash) (bytes_of-spell number 0 8 ∙ omega)
+
+pub step-u128 : (number hash : ℕ) → number < 2 ^ 128 → step (bytes_of number 0 16) hash ≡ add_wide number hash
+unfolding step
+step-u128 number hash small = ap (λ it. add_wide it hash) (bytes_of-spell number 0 16 ∙ omega)
+
+-- ---- For `FxLawfulMap` and `FxLawfulSet`
+
+mod _ {K : Type 0} {hash : K → State → State} where
+  -- What the hasher gives for a key is known.
+  pub its_hash : {key : K} {number : ℕ}
+      → Hashes (ByDefault (λ it. it ≡ 0) hashing finished) hash key number
+      → number ≡ finish (hash key (hashing 0)).word
+  its_hash {key} {number} it =
+      let (digest, _, is_start, start) = it.is_start in
+      let state : it.start ≡ hashing 0 = sym start ∙ ap hashing is_start in
+      let same : it.digest (hash key it.start) ≡ finished (hash key (hashing 0)) =
+        λ i. sym digest i (hash key (state i)) in
+      subst (λ (answer : Option ℕ). Admits answer number) same it.is_number
+
+  -- So it gives a key the same number each time. The contracts of maps ask for this.
+  pub fx_hasher : IsFunction (Hashes (ByDefault (λ it. it ≡ 0) hashing finished) hash)
+  fx_hasher _ _ _ first second = its_hash first ∙ sym (its_hash second)

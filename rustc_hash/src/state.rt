@@ -1,0 +1,95 @@
+// Copyright 2026 The rustc-hash-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What makes a hasher for each key, and the maps and sets with it.
+
+use crate::hasher::FxHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, Hash};
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+
+/// Makes a hasher with a seed of 0 for each key.
+#[derive(Clone, Copy, Default)]
+pub struct FxBuildHasher;
+
+impl FxBuildHasher {
+    #[inline]
+    pub fn build_hasher(&self) -> FxHasher
+        ensures { result ≡ 0 }
+    {
+        FxHasher::default()
+    }
+}
+
+impl BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> FxHasher {
+        let hasher = FxHasher::default();
+        prove! { hasher ≡ 0 };
+        hasher
+    }
+}
+
+/// Makes a hasher with the same seed for each key. A contract sees that seed.
+#[derive(Drop)]
+pub struct FxSeededState {
+    seed: usize,
+}
+
+impl Model for FxSeededState {
+    ghost Value = { ℕ };
+    ghost FxSeededState = { λ seed. seed };
+}
+
+impl Clone for FxSeededState {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    #[inline]
+    fn clone(&self) -> FxSeededState {
+        FxSeededState { seed: self.seed }
+    }
+}
+
+impl FxSeededState {
+    #[inline]
+    pub const fn with_seed(seed: usize) -> FxSeededState
+        ensures { result ≡ seed }
+    {
+        FxSeededState { seed }
+    }
+
+    #[inline]
+    pub fn build_hasher(&self) -> FxHasher
+        ensures { result ≡ self.now }
+    {
+        FxHasher::with_seed(self.seed)
+    }
+}
+
+impl BuildHasher for FxSeededState {
+    type Hasher = FxHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> FxHasher {
+        let hasher = FxHasher::with_seed(self.seed);
+        prove! { hasher ≡ self.now };
+        hasher
+    }
+}
+
+/// The standard library's map, with this hash. Its contracts promise nothing for this hasher: see `FxLawfulMap`.
+pub type FxHashMap<K: Hash, V> = HashMap<K, V, FxBuildHasher>;
+
+/// The standard library's set, with this hash. Its contracts promise nothing for this hasher: see `FxLawfulSet`.
+pub type FxHashSet<T: Hash> = HashSet<T, FxBuildHasher>;
+
+/// `FxHashMap` with a seed, made by `with_hasher`.
+pub type FxHashMapSeed<K: Hash, V> = HashMap<K, V, FxSeededState>;
+
+/// `FxHashSet` with a seed, made by `with_hasher`.
+pub type FxHashSetSeed<T: Hash> = HashSet<T, FxSeededState>;

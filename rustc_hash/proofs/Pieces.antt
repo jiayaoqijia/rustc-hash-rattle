@@ -1,0 +1,237 @@
+-- Copyright 2026 The rustc-hash-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Steps on plain variables, which the answers in `Lib.antt` cite.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.rustc_hash.specs use
+    add, add_wide, ends, guard, hash_bytes, mix, seed1, seed2, streams, word, write
+from Rattle.rustc_hash.specs.Lawful use step
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
+from native.Bool use leb
+from native.List use
+    drop, get_elem?, length, length-drop, length-take_of_le, take, take-append-drop, take_of_length-le
+from native.Nat use pow-succ'
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The halves of a product of less than 2 ^ 128
+pub halves : (x y low high : ℕ)
+    → low < 2 ^ 64
+    → low + high * 2 ^ 64 ≡ x * y + 0
+    → bit_xor low high ≡ mix x y
+unfolding mix
+halves x y low high small is =
+    let is_low : low ≡ x * y % 2 ^ 64 = omega (small, is) in
+    let is_high : high ≡ x * y / 2 ^ 64 = omega (small, is) in
+    λ i. bit_xor (is_low i) (is_high i)
+
+-- One byte as a word
+pub one_byte : (bytes : List ℕ) (at x : ℕ) → get_elem? bytes at ≡ some x → x ≡ word 1 at bytes
+one_byte [] at x found = grind
+one_byte (b ∷ rest) zero x found = grind
+one_byte (b ∷ rest) (suc at) x found = one_byte rest at x found
+
+-- A byte above another
+pub byte_above : (high low : ℕ) → high < 256 → low < 256 → bit_or (high * 2 ^ 8 % 2 ^ 64) low ≡ high * 2 ^ 8 + low
+byte_above high low small few =
+    let fits : high * 2 ^ 8 % 2 ^ 64 ≡ high * 2 ^ 8 = omega small in
+    ap (λ it. bit_or it low) fits ∙ mul-two-pow-bit_or 8 high low few
+
+pub add_wide_by : (number old middle new' : ℕ)
+    → middle ≡ add (bit_and number 18446744073709551615) old
+    → new' ≡ add (number / 2 ^ 64) middle
+    → new' ≡ add_wide number old
+add_wide_by number old middle new' first second =
+    second
+    ∙ ap (add (number / 2 ^ 64)) (first ∙ ap (λ it. add it old) (bit_and-two-pow-sub-one 64 number))
+
+-- ---- The two words at the end
+
+mod _ (bytes : List ℕ) (len a b : ℕ) (is_len : len ≡ length bytes) where
+  pub ends_long : 8 ≤ len → len ≤ 16 → a ≡ word 8 0 bytes → b ≡ word 8 (len - 8) bytes → (a, b) ≡ ends bytes
+  ends_long long short is_a is_b =
+      let test : leb 8 (length bytes) ≡ true = grind only (long, is_len) in
+      let front : 0 ≡ length bytes - 16 = omega (short, is_len) in
+      rw (test)
+        (λ i. ((is_a ∙ ap (λ at. word 8 at bytes) front) i, (is_b ∙ ap (λ it. word 8 (it - 8) bytes) is_len) i))
+
+  pub ends_middle : len < 8 → 4 ≤ len → a ≡ word 4 0 bytes → b ≡ word 4 (len - 4) bytes → (a, b) ≡ ends bytes
+  ends_middle short long is_a is_b =
+      let not_long : leb 8 (length bytes) ≡ false = grind only (short, is_len) in
+      let test : leb 4 (length bytes) ≡ true = grind only (long, is_len) in
+      rw (not_long, test) (λ i. (is_a i, (is_b ∙ ap (λ it. word 4 (it - 4) bytes) is_len) i))
+
+  pub ends_few : len < 4
+      → 0 < len
+      → a ≡ word 1 0 bytes
+      → b ≡ word 1 (len - 1) bytes * 2 ^ 8 + word 1 (len / 2) bytes
+      → (a, b) ≡ ends bytes
+  ends_few short some' is_a is_b =
+      let not_long : leb 8 (length bytes) ≡ false = grind only (short, is_len) in
+      let not_middle : leb 4 (length bytes) ≡ false = grind only (short, is_len) in
+      let test : leb 1 (length bytes) ≡ true = grind only (some', is_len) in
+      rw (not_long, not_middle, test)
+        (λ i. (is_a i, (is_b ∙ ap (λ it. word 1 (it - 1) bytes * 2 ^ 8 + word 1 (it / 2) bytes) is_len) i))
+
+pub ends_none : (bytes : List ℕ) (len : ℕ) → len ≡ length bytes → len ≤ 0 → (0, 0) ≡ ends bytes
+ends_none [] len is_len none' = refl
+ends_none (b ∷ rest) len is_len none' = absurd omega
+
+-- ---- The streams
+
+-- What one block makes of a stream
+abbrev pub block : (stream at : ℕ) (bytes : List ℕ) → ℕ
+block stream at bytes = mix (bit_xor stream (word 8 at bytes)) (bit_xor guard (word 8 (at + 8) bytes))
+
+pub one_more : (bytes : List ℕ) (at n s0 s1 new' : ℕ)
+    → at ≡ 16 * n
+    → streams n bytes ≡ (s0, s1)
+    → new' ≡ block s0 at bytes
+    → streams (suc n) bytes ≡ (s1, new')
+unfolding streams
+one_more bytes at n s0 s1 new' is_at so_far is_new =
+    (λ i. ((so_far i).1, block (so_far i).0 (sym is_at i) bytes)) ∙ (λ i. (s1, sym is_new i))
+
+pub two_more : (bytes : List ℕ) (at s0 s1 new0 new1 : ℕ)
+    → at % 32 ≡ 0
+    → streams (at / 16) bytes ≡ (s0, s1)
+    → new0 ≡ block s0 at bytes
+    → new1 ≡ block s1 (at + 16) bytes
+    → streams ((at + 32) / 16) bytes ≡ (new0, new1)
+two_more bytes at s0 s1 new0 new1 whole so_far first second =
+    let count : (at + 32) / 16 ≡ suc (suc (at / 16)) = omega in
+    ap (λ n. streams n bytes) count
+    ∙ one_more bytes (at + 16) (suc (at / 16)) s1 new0 new1 omega
+        (one_more bytes at (at / 16) s0 s1 new0 omega so_far first) second
+
+-- The words at the end, and the length
+pub closed : (bytes : List ℕ) (s0 s1 a b x y len result : ℕ)
+    → streams ((length bytes - 1) / 16) bytes ≡ (s0, s1)
+    → ends bytes ≡ (a, b)
+    → x ≡ bit_xor s0 a
+    → y ≡ bit_xor s1 b
+    → len ≡ length bytes
+    → result ≡ bit_xor (mix x y) len
+    → result ≡ hash_bytes bytes
+unfolding hash_bytes
+closed bytes s0 s1 a b x y len result so_far last is_x is_y is_len is =
+    is
+    ∙ (λ i. bit_xor (mix (is_x i) (is_y i)) (is_len i))
+    ∙ sym (λ i. bit_xor (mix (bit_xor (so_far i).0 (last i).0) (bit_xor (so_far i).1 (last i).1)) (length bytes))
+
+pub no_blocks : (bytes : List ℕ) (len : ℕ)
+    → len ≡ length bytes
+    → len ≤ 16
+    → streams ((length bytes - 1) / 16) bytes ≡ (seed1, seed2)
+unfolding streams
+no_blocks bytes len is_len short =
+    let none' : (length bytes - 1) / 16 ≡ 0 = omega (is_len, short) in ap (λ n. streams n bytes) none'
+
+-- After the loop, there is one more block or none.
+pub with_last : (bytes : List ℕ) (at len s0 s1 new' : ℕ)
+    → at % 32 ≡ 0
+    → len ≡ length bytes
+    → 16 < len - at
+    → len - at ≤ 32
+    → streams (at / 16) bytes ≡ (s0, s1)
+    → new' ≡ block s0 at bytes
+    → streams ((length bytes - 1) / 16) bytes ≡ (s1, new')
+with_last bytes at len s0 s1 new' whole is_len many few so_far is_new =
+    let count : (length bytes - 1) / 16 ≡ suc (at / 16) = omega (whole, is_len, many, few) in
+    ap (λ n. streams n bytes) count ∙ one_more bytes at (at / 16) s0 s1 new' (omega whole) so_far is_new
+
+pub without_last : (bytes : List ℕ) (at len : ℕ) (so_far : ℕ × ℕ)
+    → at % 32 ≡ 0
+    → at < length bytes
+    → len ≡ length bytes
+    → len - at ≤ 16
+    → streams (at / 16) bytes ≡ so_far
+    → streams ((length bytes - 1) / 16) bytes ≡ so_far
+without_last bytes at len so_far whole inside is_len few is =
+    let count : (length bytes - 1) / 16 ≡ at / 16 = omega (whole, inside, is_len, few) in
+    ap (λ n. streams n bytes) count ∙ is
+
+pub ends_rest : (bytes : List ℕ) (len a b : ℕ)
+    → len ≡ length bytes
+    → 16 < len
+    → a ≡ word 8 (len - 16) bytes
+    → b ≡ word 8 (len - 8) bytes
+    → ends bytes ≡ (a, b)
+ends_rest bytes len a b is_len long is_a is_b =
+    let test : leb 8 (length bytes) ≡ true = grind only (long, is_len) in
+    rw (test)
+      (sym λ i. ((is_a ∙ ap (λ it. word 8 (it - 16) bytes) is_len) i, (is_b ∙ ap (λ it. word 8 (it - 8) bytes) is_len) i))
+
+-- ---- `FxLawfulHasher`
+
+whole_word : (n : ℕ) (bytes : List ℕ) → length bytes ≡ n → word n 0 bytes ≡ of_little_endian bytes
+whole_word n bytes size = ap of_little_endian (take_of_length-le bytes (omega size))
+
+mod _ (bytes : List ℕ) (hash : ℕ) where
+  pub step-1 : (x : ℕ) → length bytes ≡ 1 → x ≡ word 1 0 bytes → add x hash ≡ step bytes hash
+  unfolding step
+  step-1 x size is = rw size (ap (λ it. add it hash) (is ∙ whole_word 1 bytes size))
+
+  pub step-4 : (x : ℕ) → length bytes ≡ 4 → x ≡ word 4 0 bytes → add x hash ≡ step bytes hash
+  unfolding step
+  step-4 x size is = rw size (ap (λ it. add it hash) (is ∙ whole_word 4 bytes size))
+
+  pub step-8 : (x : ℕ) → length bytes ≡ 8 → x ≡ word 8 0 bytes → add x hash ≡ step bytes hash
+  unfolding step
+  step-8 x size is = rw size (ap (λ it. add it hash) (is ∙ whole_word 8 bytes size))
+
+  pub step-other : (length bytes ≢ 1 × length bytes ≢ 2 × length bytes ≢ 4 × length bytes ≢ 8 × length bytes ≢ 16)
+      → write bytes hash ≡ step bytes hash
+  unfolding step
+  step-other none' = grind only (none'.0, none'.1, none'.2, none'.3, none'.4)
+
+two_bytes : (bytes : List ℕ) → length bytes ≡ 2 → word 1 1 bytes * 2 ^ 8 + word 1 0 bytes ≡ of_little_endian bytes
+two_bytes [] size = absurd omega
+two_bytes (_ ∷ []) size = absurd omega
+two_bytes (a ∷ b ∷ []) size = omega
+two_bytes (_ ∷ _ ∷ _ ∷ _) size = absurd omega
+
+pub step-2 : (bytes : List ℕ) (hash high low : ℕ)
+    → length bytes ≡ 2
+    → (high ≡ word 1 1 bytes) × (high < 256)
+    → (low ≡ word 1 0 bytes) × (low < 256)
+    → add (bit_or (high * 2 ^ 8 % 2 ^ 64) low) hash ≡ step bytes hash
+unfolding step
+step-2 bytes hash high low size is_high is_low =
+    rw size
+      (ap (λ it. add it hash)
+        (byte_above high low is_high.1 is_low.1
+          ∙ (λ i. is_high.0 i * 2 ^ 8 + is_low.0 i)
+          ∙ two_bytes bytes size))
+
+joined : (xs ys : List ℕ) → of_little_endian (xs ++ ys) ≡ of_little_endian xs + 256 ^ length xs * of_little_endian ys
+joined [] ys = omega
+joined (x ∷ xs) ys =
+    let more : 256 ^ suc (length xs) * of_little_endian ys ≡ 256 * (256 ^ length xs * of_little_endian ys) =
+      ap (λ p. p * of_little_endian ys) (pow-succ' 256 (length xs)) ∙ omega in
+    omega (joined xs ys, more)
+
+pub step-16 : (bytes : List ℕ) (hash low high middle : ℕ)
+    → length bytes ≡ 16
+    → low < 2 ^ 64
+    → low ≡ word 8 0 bytes
+    → high ≡ word 8 8 bytes
+    → middle ≡ add low hash
+    → add high middle ≡ step bytes hash
+unfolding step
+step-16 bytes hash low high middle size small is_low is_high first =
+    let front : length (take 8 bytes) ≡ 8 = length-take_of_le 8 bytes (omega size) in
+    let back : length (drop 8 bytes) ≡ 8 = length-drop 8 bytes ∙ omega size in
+    let halves' : of_little_endian bytes ≡ low + 2 ^ 64 * high =
+      ap of_little_endian (sym (take-append-drop 8 bytes))
+      ∙ joined (take 8 bytes) (drop 8 bytes)
+      ∙ (λ i. sym is_low i + 256 ^ front i * (sym (whole_word 8 (drop 8 bytes) back) ∙ sym is_high) i) in
+    let is_first : of_little_endian bytes % 2 ^ 64 ≡ low = omega (halves', small) in
+    let is_second : of_little_endian bytes / 2 ^ 64 ≡ high = omega (halves', small) in
+    rw size
+      (ap (add high) first ∙ sym (λ i. add (is_second i) (add (is_first i) hash)))

@@ -1,0 +1,59 @@
+// Copyright 2026 The rustc-hash-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Hashes a record, compares numbers by their hashes, uses a map, and proves something about each.
+
+#![targets("x86_64-linux")]
+
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher, FxLawfulMap};
+
+ghost { from Rattle.rustc_hash.specs use add, finish, write };
+ghost { from native.Bool use eqb };
+
+/// The hash of a number and a name. The contract says which number it is.
+#[total]
+pub fn of_record(id: u32, name: &[u8]) -> u64
+    ensures { result ≡ finish (write name.now (add id 0)) }
+{
+    let mut hasher = FxBuildHasher.build_hasher();
+    hasher.write_u32(id);
+    hasher.write(name);
+    hasher.finish()
+}
+
+/// Compares the hashes, and not the numbers. The contract says that it's as good: no two numbers of 64 bits have the
+/// same hash, whatever the seed.
+#[total]
+pub fn same_number(seed: usize, a: u64, b: u64) -> bool
+    ensures { result ≡ eqb a b }
+{
+    let mut first = FxHasher::with_seed(seed);
+    first.write_u64(a);
+    let mut second = FxHasher::with_seed(seed);
+    second.write_u64(b);
+    first.finish() == second.finish()
+}
+
+/// Puts a number into the map, and gives what the map then has for the key.
+#[total]
+pub fn stored(stock: &mut FxLawfulMap<u32, u32>, item: u32, count: u32) -> Option<u32>
+    ensures { result ≡ Some count }
+{
+    stock.insert(item, count);
+    stock.get(&item).copied()
+}
+
+#[unconfined]
+fn main() {
+    println!("the hash of 7 and \"lamp\" is {:016x}", of_record(7, b"lamp"));
+    assert!(same_number(1, 22, 22) && !same_number(1, 22, 44));
+
+    let mut stock: FxLawfulMap<u32, u32> = FxLawfulMap::default();
+    assert!(stored(&mut stock, 7, 100) == Some(100));
+    println!("item 7: {}", stock[&7]);
+
+    // The crate's own map works as well, but no contract says what it gives.
+    let mut map: FxHashMap<u32, u32> = FxHashMap::default();
+    map.insert(22, 44);
+    println!("22 has {}", map[&22]);
+}
